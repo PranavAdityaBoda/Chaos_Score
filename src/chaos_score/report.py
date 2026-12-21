@@ -7,10 +7,21 @@ from pathlib import Path
 from typing import Any
 
 from chaos_score import __version__
-from chaos_score.scoring import SECURITY, VALUE, Check, Outcome, Score, points_at_stake, score
+from chaos_score.scoring import (
+    FRONTEND,
+    SECURITY,
+    VALUE,
+    Check,
+    Outcome,
+    Score,
+    points_at_stake,
+    score,
+)
 
 COMPLETED = "completed"
 COULD_NOT_RUN = "could not run"
+# Scores kept apart from resilience: result.json key -> (title, categories).
+SEPARATE = {"security": ("Security", SECURITY), "frontend": ("Frontend", FRONTEND)}
 STARTUP_LABEL = "stack start"  # the startup check is scored but not listed as an experiment
 
 # App log lines in evidence can carry credentials (an httpx log prints the full URL, api_key
@@ -60,6 +71,7 @@ def build_result(
     logs: str | None = None,
     wall_clock_hit: bool = False,
     agent: dict[str, Any] | None = None,
+    static_review: list[str] | None = None,
 ) -> dict[str, Any]:
     groups: dict[str, list[Check]] = {}
     for check in checks:
@@ -77,8 +89,13 @@ def build_result(
     ]
 
     total = score(checks) if status == COMPLETED else None
-    probed = any(c.category in SECURITY for c in checks)
-    security = score(checks, SECURITY) if status == COMPLETED and probed else None
+    separate = {}
+    for key, (_, categories) in SEPARATE.items():
+        probed = any(c.category in categories for c in checks)
+        found = score(checks, categories) if status == COMPLETED and probed else None
+        separate[key] = None if found is None else {
+            "score": found.score, "coverage": found.coverage, "categories": _categories(found),
+        }  # fmt: skip
     return {
         "chaos_score_version": __version__,
         "repo": repo,
@@ -93,17 +110,12 @@ def build_result(
         "experiments_ran": sum(e["outcome"] is not Outcome.NOT_TESTED for e in experiments),
         "wall_clock_hit": wall_clock_hit,
         "categories": _categories(total),
-        "security": None
-        if security is None
-        else {
-            "score": security.score,
-            "coverage": security.coverage,
-            "categories": _categories(security),
-        },
+        **separate,
         "experiments": experiments,
         "startup": [_redacted(c) for c in groups.get(STARTUP_LABEL, [])],
         "logs": None if logs is None else redact(logs),
         "agent": agent,
+        "static_review": static_review,
     }
 
 
@@ -120,10 +132,10 @@ def _categories(total: Score | None) -> list[dict[str, Any]]:
     ]
 
 
-def _security_headline(security: dict[str, Any]) -> str:
-    if security["score"] is None:
-        return "Security: no score  (nothing could be tested)"
-    return f"Security {security['score']}/100  (coverage {security['coverage']}%)"
+def _separate_headline(title: str, found: dict[str, Any]) -> str:
+    if found["score"] is None:
+        return f"{title}: no score  (nothing could be tested)"
+    return f"{title} {found['score']}/100  (coverage {found['coverage']}%)"
 
 
 def _headline(result: dict[str, Any]) -> str:
@@ -159,11 +171,16 @@ def summary(result: dict[str, Any], report_path: Path) -> str:
     model = agent_line(result.get("agent"))
     if result["status"] == COULD_NOT_RUN:
         lines = [f"Could not run: {result['reason']}", *([model] if model else [])]
+        if result.get("static_review"):
+            count = len(result["static_review"])
+            lines.append(f"Static review: {count} finding{'s' * (count != 1)} in the report")
         return "\n".join([*lines, "", f"Report: {report_path}"])
     lines = [_headline(result), "", *_category_lines(result["categories"])]
-    if result.get("security"):
-        security = result["security"]
-        lines += ["", _security_headline(security), "", *_category_lines(security["categories"])]
+    for key, (title, _) in SEPARATE.items():
+        if result.get(key):
+            found = result[key]
+            lines += ["", _separate_headline(title, found), ""]
+            lines += _category_lines(found["categories"])
     flaky = [e["experiment"] for e in result["experiments"] if e["flaky"]]
     if flaky:
         lines += ["", f"Flaky (runs disagreed, a third run decided): {', '.join(flaky)}"]
@@ -259,6 +276,15 @@ def render_markdown(result: dict[str, Any], trace: list[dict[str, Any]]) -> str:
         out += ["## Could not run", "", result["reason"] or "", ""]
         if result["logs"]:
             out += ["Last log lines:", "", "```", result["logs"].rstrip(), "```", ""]
+        if result.get("static_review"):
+            out += [
+                "## Static review",
+                "",
+                "The stack never ran, so these come from reading the "
+                "code, not from measurements. They aren't scored.",
+                "",
+            ]
+            out += [f"- `{line}`" for line in result["static_review"]] + [""]
         out += _timeline(trace)
         return "\n".join(out)
 
@@ -267,11 +293,12 @@ def render_markdown(result: dict[str, Any], trace: list[dict[str, Any]]) -> str:
         out += ["The wall-clock limit was reached; experiments after it are not tested.", ""]
 
     out += ["## Categories", "", *_category_table(result["categories"])]
-    if result.get("security"):
-        security = result["security"]
-        out += ["## Security", "", f"**{_security_headline(security)}**", ""]
-        out += ["Scored separately: it doesn't change the resilience score.", ""]
-        out += _category_table(security["categories"])
+    for key, (title, _) in SEPARATE.items():
+        if result.get(key):
+            found = result[key]
+            out += [f"## {title}", "", f"**{_separate_headline(title, found)}**", ""]
+            out += ["Scored separately: it doesn't change the resilience score.", ""]
+            out += _category_table(found["categories"])
     out += _suggestions_markdown(result, Path(result["run_dir"]))
 
     out += ["## Experiments", ""]
@@ -313,7 +340,7 @@ def _timeline(trace: list[dict[str, Any]]) -> list[str]:
         return []
     lines = ["## Timeline", "", "```"]
     for event in trace:
-        details = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("t", "event"))
+        details = redact(" ".join(f"{k}={v}" for k, v in event.items() if k not in ("t", "event")))
         if len(details) > 200:
             details = details[:200] + " ..."
         lines.append(f"{event['t'][11:19]}  {event['event']:<10} {details}".rstrip())

@@ -1,0 +1,7 @@
+repo: website
+compose: docker-compose.yml
+app: web
+port: 80
+health: /
+experiments:
+  - frontend: {pages: [/], api: /api/}

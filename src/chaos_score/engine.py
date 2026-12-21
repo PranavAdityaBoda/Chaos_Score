@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from chaos_score import experiments, report, sandbox
+from chaos_score import experiments, report, review, sandbox
 from chaos_score.experiments import RUN_ONCE, Context, failure_evidence, not_tested
 from chaos_score.plan import Plan, PlanError, load_plan
 from chaos_score.probes import Prober
@@ -212,7 +212,7 @@ def bring_up(
     trace("up", project=stack.project)
     stack.up()
     gateway = stack.port(sandbox.TOXIPROXY, sandbox.APP_PROXY_PORT)
-    prober = Prober(f"http://127.0.0.1:{gateway}")
+    prober = Prober(f"http://127.0.0.1:{gateway}", headers=plan.probes.headers)
     prober.reads = {p.key: p for p in plan.body_reads}
 
     def client(service: str) -> Toxiproxy:
@@ -224,6 +224,16 @@ def bring_up(
     if workspace is not None and any(d.record for d in plan.dependencies):
         trace("recorded", dependencies=sandbox.save_recordings(workspace, plan))
     return prober, toxiproxy, baseline
+
+
+def startup_check(plan: Plan) -> Check:
+    name = "starts with no manual steps"
+    if plan.compose == sandbox.GENERATED_DOCKERFILE:
+        measurement = f"healthy only with a generated {sandbox.GENERATED_DOCKERFILE}"
+        return Check(report.STARTUP_LABEL, name, "startup", Outcome.PARTIAL, measurement)
+    return Check(
+        report.STARTUP_LABEL, name, "startup", Outcome.PASS, "healthy after `docker compose up`"
+    )
 
 
 def never_healthy(plan: Plan) -> str:
@@ -274,15 +284,7 @@ def execute(
             logs = stack.logs()
         else:
             trace("healthy", baseline=[r.describe() for r in baseline])
-            checks.append(
-                Check(
-                    report.STARTUP_LABEL,
-                    "starts with no manual steps",
-                    "startup",
-                    Outcome.PASS,
-                    "healthy after `docker compose up`",
-                )
-            )
+            checks.append(startup_check(plan))
             wired = {w.dependency: w for w in wirings}
             ctx = Context(plan, stack, toxiproxy, prober, wired, trace, workspace)
             # The clock starts once the stack is healthy: a slow build mustn't eat the experiments.
@@ -301,6 +303,7 @@ def execute(
             trace("down", project=project)
             stack.down()
 
+    findings = review.static_review(workspace) if status == report.COULD_NOT_RUN else None
     result = report.build_result(
         repo=plan.repo,
         run_dir=run_dir,
@@ -313,6 +316,7 @@ def execute(
         logs=logs,
         wall_clock_hit=wall_clock_hit,
         agent=agent,
+        static_review=findings,
     )
     (run_dir / RESULT_FILE).write_text(json.dumps(result, indent=2) + "\n")
     report_path = run_dir / REPORT_FILE

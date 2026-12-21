@@ -64,7 +64,7 @@ def _data_check(ctx: Context, experiment: Experiment, written: Written, healthy:
 
     if not written:
         return check(Outcome.NOT_TESTED, "no write probes in the plan", [])
-    if not all(result.ok for _, _, result in written):
+    if not all(result.accepted for _, _, result in written):
         evidence = [f"{p.method} {p.path}: {r.status or r.error}" for p, _, r in written]
         return check(Outcome.NOT_TESTED, "a write probe failed before the crash", evidence)
     if not healthy:

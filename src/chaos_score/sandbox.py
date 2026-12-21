@@ -46,6 +46,19 @@ MIN_COMPOSE = (2, 24, 4)  # the first release with `!override`
 OVERRIDE_FILE = "docker-compose.chaos.yml"
 FIX_FILE = "docker-compose.fix.yml"
 DOCKERFILE_COMPOSE_FILE = "docker-compose.base.yml"
+GENERATED_DOCKERFILE = "Dockerfile.chaos"  # written by the agent for a repo with no Docker setup
+# The `frontend` experiment's headless browser: built once from a slim image with only Chromium's
+# headless shell (about 900 MB, against about 2 GB for Playwright's own image), then cached.
+PLAYWRIGHT_VERSION = "1.49.1"
+BROWSER = "chaos-browser"
+BROWSER_IMAGE = f"chaos-score-browser:{PLAYWRIGHT_VERSION}"
+BROWSER_DOCKERFILE = f"""\
+FROM python:3.12-slim-bookworm
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN pip install --no-cache-dir playwright=={PLAYWRIGHT_VERSION} \\
+    && playwright install --with-deps --only-shell chromium \\
+    && rm -rf /var/lib/apt/lists/*
+"""
 TOXIPROXY_FILE = "toxiproxy.json"
 EXTERNAL_PREFIX = "chaos-ext-"  # one Toxiproxy per external dependency
 STUB_FILE = "chaos-stub.py"
@@ -113,6 +126,9 @@ FAULTS = {  # mode -> (status, extra headers, body)
 LLM_MODES = {"rate-limit", "overloaded", "stream-cut", "slow", "bad-tool-call", "context-length",
              "empty", "max-tokens", "tool-loop", "html"}
 TEXT = "chaos-score stub reply"
+# Listed at GET .../models (OpenAI and Anthropic shapes in one body), so an app that picks a model
+# from the list finds one. Any model name works in a request.
+MODELS = ["chaos-stub", "gpt-4o-mini", "gpt-4o", "claude-sonnet-4-5"]
 HTML = "<script>alert('chaos-xss')</script>"
 
 
@@ -132,6 +148,19 @@ def llm_api(method, path):
     if method == "POST" and path.endswith("/messages"):
         return "anthropic"
     return None
+
+
+def model(name):
+    return {"id": name, "object": "model", "type": "model", "created": 0,
+            "created_at": "2025-01-01T00:00:00Z", "owned_by": "chaos-score", "display_name": name}
+
+
+def models(path):  # the list, or one model for .../models/<id>
+    _, _, name = path.rstrip("/").partition("/models/")
+    if name:
+        return model(name)
+    return {"object": "list", "data": [model(m) for m in MODELS], "has_more": False,
+            "first_id": MODELS[0], "last_id": MODELS[-1]}
 
 
 def texts(content):
@@ -298,6 +327,9 @@ class Handler(BaseHTTPRequestHandler):  # HTTP/1.0: one request per connection
             log_call(api, request, current)
             if current not in FAULTS.keys() - LLM_MODES:
                 return self._llm(api, current, request)
+        listing = path.rstrip("/").endswith("/models") or "/models/" in path
+        if SPEAKS_LLM and self.command == "GET" and listing and path not in RESPONSES:
+            return self._send(200, json.dumps(models(path)).encode())
         if current == "record" and UPSTREAM and path not in RESPONSES:
             return self._send(*forward(self, path, raw))
         canned = RESPONSES.get(path) or RECORDED.get(path) or {}
@@ -466,7 +498,9 @@ def plan_wiring(plan: Plan, base_config: dict[str, Any]) -> list[Wiring]:
             wiring.reason = f"service {dep.service!r} is not in the compose file"
         elif dep.service == plan.app:
             wiring.reason = "the dependency is the app service itself"
-        elif current is None:
+        elif current is None or str(current) == dep.service:
+            # A bare host name (DB_HOST=db, with the port in another variable) can't take a
+            # host:port, so Toxiproxy takes the name instead and listens on the same port.
             problem = _alias_problem(services[dep.service], dep.port, used)
             if problem:
                 wiring.reason = f"no env var to rewrite and no alias wiring: {problem}"
@@ -622,6 +656,21 @@ def build_override(
             "mem_limit": "2g",
         }
 
+    if uses_browser(plan):
+        services[BROWSER] = {
+            "image": BROWSER_IMAGE,
+            "build": {"context": f"./{BROWSER}", "dockerfile_inline": BROWSER_DOCKERFILE},
+            "profiles": [TOOLS_PROFILE],
+            "networks": internal,
+            "volumes": [f"./{BROWSER}:/browser"],
+            "working_dir": "/browser",
+            "user": f"{os.getuid()}:{os.getgid()}",  # so the results aren't owned by root
+            "environment": {"HOME": "/tmp"},
+            "labels": dict(LABEL),
+            "cpus": 2.0,
+            "mem_limit": "2g",
+        }
+
     networks: dict[str, Any] = {
         name: {"internal": True, "labels": dict(LABEL)}
         for name in [*internal, *map(hidden_network, aliases)]
@@ -686,6 +735,10 @@ def uses_schemathesis(plan: Plan) -> bool:
     return any(e.name == "bad-input" and e.params.openapi for e in plan.experiments)
 
 
+def uses_browser(plan: Plan) -> bool:
+    return any(e.name == "frontend" for e in plan.experiments)
+
+
 def uses_zap(plan: Plan) -> bool:
     return any(e.name == "security" and e.params.zap for e in plan.experiments)
 
@@ -717,6 +770,8 @@ def write_sandbox_files(
     if uses_schemathesis(plan):
         # Created here, not by Docker, so it belongs to the user.
         (project_dir(workspace, plan) / SCHEMATHESIS_DIR).mkdir(exist_ok=True)
+    if uses_browser(plan):
+        (project_dir(workspace, plan) / BROWSER).mkdir(exist_ok=True)
     if uses_zap(plan):
         # ZAP runs as its own user (zap, uid 1000) and writes its report here.
         zap_dir = project_dir(workspace, plan) / ZAP_DIR

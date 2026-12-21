@@ -110,7 +110,7 @@ class Budget:
         state = self.state
         if state.tokens >= state.max_tokens:
             limit = f"token cap ({state.max_tokens:,} tokens)"
-        elif not state.unpriced and state.dollars >= state.max_dollars:
+        elif state.dollars >= state.max_dollars:  # a lower bound when some call is unpriced
             limit = f"dollar cap (${state.max_dollars:.2f})"
         elif time.time() >= self.deadline:
             limit = "wall-clock limit"

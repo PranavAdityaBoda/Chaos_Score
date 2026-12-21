@@ -31,6 +31,14 @@ SECURITY: dict[str, tuple[str, int]] = {
     "abuse": ("Abuse limits", 20),
 }
 
+# The frontend score, from the `frontend` experiment: a website driven in a headless browser.
+FRONTEND: dict[str, tuple[str, int]] = {
+    "ui_errors": ("Error handling", 40),
+    "ui_recovery": ("Recovery", 20),
+    "ui_speed": ("Speed", 20),
+    "ui_security": ("Security", 20),
+}
+
 # (pass at or below, partial at or below). Anything above, or no measurement, fails.
 # In seconds:
 RECOVERY = (30.0, 120.0)
@@ -43,6 +51,7 @@ FAIL_FAST = (10.0, 30.0)
 BAD_INPUT_ERRORS = (0.0, 0.05)
 LOAD_ERRORS = (0.01, 0.05)
 DRAIN_ERRORS = (0.0, 0.1)  # requests in flight at SIGTERM that failed
+PAGE_VISIBLE = (3.0, 10.0)  # frontend: seconds until a page shows text
 # Counts of LLM calls, from the stub's request log:
 LLM_CALLS_PER_REQUEST = (4.0, 10.0)  # llm-faults: per app request while the API answers 429
 TOOL_LOOP_CALLS = (10.0, 25.0)  # llm-faults: for one app request while every reply is a tool call
@@ -101,7 +110,7 @@ class Score:
 
 def score(checks: list[Check], categories_used: dict[str, tuple[str, int]] = CATEGORIES) -> Score:
     """earned / testable x 100, with coverage measured against every category of the set
-    (the six resilience categories by default, or SECURITY)."""
+    (the six resilience categories by default, or SECURITY or FRONTEND)."""
     categories = []
     for key, (title, weight) in categories_used.items():
         tested = [c for c in checks if c.category == key and c.outcome is not Outcome.NOT_TESTED]
@@ -131,9 +140,9 @@ def checks_from_result(result: dict) -> list[Check]:
 
 
 def gain(before: list[Check], after: list[Check]) -> float:
-    """How much the resilience and security scores rise together (exact, unrounded)."""
+    """How much the resilience, security and frontend scores rise together (exact, unrounded)."""
     total = 0.0
-    for categories in (CATEGORIES, SECURITY):
+    for categories in (CATEGORIES, SECURITY, FRONTEND):
         old, new = score(before, categories).exact, score(after, categories).exact
         if old is not None and new is not None:
             total += new - old

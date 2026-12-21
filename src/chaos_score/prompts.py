@@ -23,6 +23,7 @@ probes:
   # a read can be a request with a body: {path: /vote, form: {choice: a}} (or json:, method:)
   write:                           # optional: a create route plus a GET route that shows it
     - {path: /api/items, json: {name: "{marker}"}, check: /api/items}  # method: PUT or PATCH too
+  # headers: {X-API-Key: dev-key}  # only if every route needs one; never on `protected` checks
 dependencies:                      # services or external APIs the app talks to
   - {name: db, kind: postgres, env: DATABASE_URL, service: db, port: 5432}
   - {name: weather, kind: http, env: WEATHER_BASE_URL,
@@ -50,6 +51,7 @@ experiments:
   - security: {openapi: /openapi.json, protected: [/api/admin], rate_limited: [POST /api/login]}
   - llm-faults: {dependency: openai, request: {path: /api/ask, json: {question: "hi"}}}
   - llm-security: {dependency: openai, request: {path: /api/ask, json: {question: "{marker}"}}}
+  # frontend: {pages: [/, /cart], api: /api/}  (a website: pages loaded in a headless browser)
 
 Notes on the format:
 - `env` on a dependency is the app's env var that holds the dependency's address. Non-http \
@@ -64,6 +66,13 @@ probe with its body, or the dependency experiments only measure routes that neve
 - `kind: external` is for a host the code calls directly (no env var to point elsewhere). It \
 gets its own proxy answering to that host name, so outages can be injected; the run then makes \
 real calls to that host. Use it only when the app can't reach the API any other way.
+- A repo that is only a website (a static site or a single-page app) gets `frontend`: `pages` \
+to load, and `api`, the part of a URL that marks its API calls (`/api/` or \
+`https://api.example.com`). The app service serves the built site; health is `/`. Server \
+experiments add little there: use crash-restart and load-spike at most.
+- A repo with no Dockerfile and no compose file: write `Dockerfile.chaos` with write_dockerfile \
+(the language's official slim image, install the dependencies, start the server on a fixed \
+port), then set `compose: Dockerfile.chaos`; any `app` name works.
 - Use every experiment that applies: crash-restart, cpu-throttle, mem-pressure, load-spike, \
 bad-input, graceful-shutdown and security always; dep-down, dep-latency, dep-reset, dep-throttle \
 and dep-cut for each dependency; dep-restart for each dependency with a compose service; deps-down \
@@ -74,7 +83,8 @@ service, and not a service dep-restart restarts: its data path is a tmpfs for th
 restart wipes it; pick dep-restart unless the user asks for disk-full). Give `bad-input` and \
 `security` an `openapi` path only if the app serves one. In `security`, `protected` lists GET \
 routes that need a login and `rate_limited` lists sensitive \
-routes such as login; `zap: true` adds an OWASP ZAP scan (slow, about 10 minutes).
+routes such as login (as {path, form or json} with a valid body when the route \
+validates it); `zap: true` adds an OWASP ZAP scan (slow, about 10 minutes).
 - `kind: llm` is a model API in OpenAI (chat completions) or Anthropic (messages) format. `env` \
 is the app's base URL variable for it (for the official SDKs, OPENAI_BASE_URL or \
 ANTHROPIC_BASE_URL even when the app doesn't set it), `key_env` its API key variable; a stub \

@@ -16,7 +16,7 @@ from urllib.parse import quote
 from chaos_score.experiments import Context
 from chaos_score.experiments.bad_input import JSON, broken_routes, read_openapi, targets
 from chaos_score.plan import Experiment
-from chaos_score.probes import ProbeResult
+from chaos_score.probes import ProbeResult, new_marker
 from chaos_score.sandbox import APP_PROXY_PORT, TOOLS_PROFILE, TOXIPROXY, ZAP, ZAP_DIR, ComposeError
 from chaos_score.scoring import BOUNDED_RESPONSE, Check, Outcome
 
@@ -184,7 +184,7 @@ def protected_check(ctx: Context, label: str, paths: list[str]) -> Check:
         return Check(
             label, PROTECTED, "access", Outcome.NOT_TESTED, "no protected routes in the plan"
         )
-    results = [ctx.prober.get(path) for path in paths]
+    results = [ctx.prober.request("GET", path, anonymous=True) for path in paths]
     open_ = [r for r in results if r.ok]
     refused = [r for r in results if r.status in (401, 403) or 300 <= (r.status or 0) < 400]
     unclear = [r for r in results if not r.ok and r not in refused]
@@ -257,27 +257,43 @@ def body_check(ctx: Context, label: str, spec: dict[str, Any] | None) -> Check:
 BURST = 100
 
 
-def rate_check(ctx: Context, label: str, entries: list[str]) -> Check:
+def rate_check(ctx: Context, label: str, entries: list[Any]) -> Check:
     threshold = f"some of {BURST} quick requests get a 429"
     if not entries:
         return Check(label, RATE, "abuse", Outcome.NOT_TESTED, "no rate-limited routes in the plan")
-    unlimited = []
+    # A probe for the same route supplies a valid body: an empty one can be refused by input
+    # validation (FastAPI's 422) before a rate limiter ever sees it.
+    probes = {(p.method, p.path): p for p in [*ctx.plan.probes.write, *ctx.plan.body_reads]}
+    unlimited, rejected = [], []
     for entry in entries:
-        method, _, path = entry.rpartition(" ")
-        method = method or "GET"
-        body = None if method == "GET" else {}
+        if isinstance(entry, str):
+            method, _, path = entry.rpartition(" ")
+            method = method or "GET"
+            probe = probes.get((method, path))
+        else:
+            method, path, probe = entry.method, entry.path, entry
 
-        def send(_: int, method: str = method, path: str = path, body: Any = body) -> int | None:
-            return ctx.prober.request(method, path, body).status
+        def send(_: int, method: str = method, path: str = path, probe: Any = probe) -> int | None:
+            if probe is not None:
+                return ctx.prober.request(method, path, **probe.payload(new_marker())).status
+            return ctx.prober.request(method, path, None if method == "GET" else {}).status
 
         with ThreadPoolExecutor(max_workers=10) as pool:
             statuses = list(pool.map(send, range(BURST)))
-        if 429 not in statuses:
+        if 429 in statuses:
+            continue
+        if all(s in (400, 422) for s in statuses):
+            rejected.append(f"{method} {path}: every request refused as invalid ({statuses[0]})")
+        else:
             unlimited.append(f"{method} {path}: no 429 in {BURST} requests")
     ctx.trace("inject", action="request bursts", routes=len(entries), requests=BURST)
+    if len(rejected) == len(entries):
+        reason = "every route refused the request body; add a probe with a valid body"
+        return Check(label, RATE, "abuse", Outcome.NOT_TESTED, reason, threshold, rejected)
+    tested = len(entries) - len(rejected)
     outcome = Outcome.FAIL if unlimited else Outcome.PASS
-    measurement = f"{len(entries) - len(unlimited)} of {len(entries)} routes answered 429"
-    return Check(label, RATE, "abuse", outcome, measurement, threshold, unlimited)
+    measurement = f"{tested - len(unlimited)} of {tested} routes answered 429"
+    return Check(label, RATE, "abuse", outcome, measurement, threshold, unlimited + rejected)
 
 
 # --- OWASP ZAP ------------------------------------------------------------------------------

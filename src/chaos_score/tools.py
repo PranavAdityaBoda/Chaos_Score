@@ -1,6 +1,7 @@
 """The tools the model may call. Nothing else reaches the host.
 
-Reads stay inside the workspace copy, the only write is `docker-compose.fix.yml`, and every call's
+Reads stay inside the workspace copy, the only writes are `docker-compose.fix.yml` and, for a repo
+with no Docker setup, `Dockerfile.chaos`. Every call's
 arguments are validated before it runs. A failed or invalid call returns an error string to the
 model, which then costs it a step.
 """
@@ -77,6 +78,10 @@ class SubmitPlan(_Args):
 
 class WriteOverride(_Args):
     content: str = Field(description="YAML for docker-compose.fix.yml, with a `services` mapping")
+
+
+class WriteDockerfile(_Args):
+    content: str = Field(max_length=20_000, description="The whole Dockerfile")
 
 
 class Logs(_Args):
@@ -238,6 +243,14 @@ def write_override(ctx: ToolContext, args: WriteOverride) -> str:
     return f"wrote {sandbox.FIX_FILE}; it is applied last on the next attempt"
 
 
+def write_dockerfile(ctx: ToolContext, args: WriteDockerfile) -> str:
+    if not re.search(r"^\s*FROM\s+\S", args.content, re.MULTILINE | re.IGNORECASE):
+        raise ToolError("a Dockerfile needs a FROM line")
+    (ctx.workspace / sandbox.GENERATED_DOCKERFILE).write_text(args.content)
+    name = sandbox.GENERATED_DOCKERFILE
+    return f"wrote {name} at the repo root; use `compose: {name}` in the plan"
+
+
 def logs(ctx: ToolContext, args: Logs) -> str:
     if ctx.stack is None:
         raise ToolError("there is no failed attempt to read logs from")
@@ -315,6 +328,13 @@ TOOLS: dict[str, Tool] = {
         "Write docker-compose.fix.yml, a compose override applied after the repo's own files, "
         "to fix the build or startup. It replaces any earlier version.",
     ),
+    "write_dockerfile": Tool(
+        WriteDockerfile,
+        write_dockerfile,
+        "Only for a repo with no Dockerfile or compose file: write Dockerfile.chaos at the repo "
+        "root to build and start the app, then plan with `compose: Dockerfile.chaos`. It "
+        "replaces any earlier version.",
+    ),
     "logs": Tool(Logs, logs, "Recent logs of a compose service from the failed attempt."),
     "http_probe": Tool(HttpProbe, http_probe, "GET a path on the app from the failed attempt."),
     "compose_up": Tool(ComposeUp, compose_up, "Start the next attempt with the current plan."),
@@ -326,7 +346,7 @@ TOOLS: dict[str, Tool] = {
     ),
     "no_fix": Tool(NoFix, no_fix, "Say that no change in this repo would fix the finding."),
 }
-UNDERSTAND_TOOLS = ["list_files", "read_file", "grep", "submit_plan"]
+UNDERSTAND_TOOLS = ["list_files", "read_file", "grep", "write_dockerfile", "submit_plan"]
 RUN_TOOLS = [*UNDERSTAND_TOOLS, "write_override", "logs", "http_probe", "compose_up"]
 SUGGEST_TOOLS = ["list_files", "read_file", "grep", "propose_suggestion", "no_fix"]
 

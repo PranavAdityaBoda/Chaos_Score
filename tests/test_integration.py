@@ -274,3 +274,21 @@ def test_llm_faults_and_llm_security_on_an_llm_app():
         "LLM API key stays private": "pass",
     }, context
     assert result["security"]["score"] is not None
+
+
+def test_frontend_on_a_resilient_and_a_fragile_website():
+    resilient, fragile = run("website"), run("website-fragile")
+    context = json.dumps([resilient["experiments"], fragile["experiments"]], indent=1)
+    f = {name: c["outcome"] for (_, name), c in checks(fragile).items()}
+
+    frontend = resilient["frontend"]
+    assert (frontend["score"], frontend["coverage"]) == (100, 100), context
+    assert f["no uncaught errors when the API fails"] == "fail", context
+    assert f["pages keep their content when the API fails"] == "fail", context
+    assert f["pages come back when the API does"] == "partial", context  # only after a reload
+    assert f["pages show content while the API hangs"] == "fail", context
+    assert f["no secrets in the served JavaScript"] == "fail", context
+    assert f["no source maps served"] == "partial", context
+    assert f["security headers are set"] == "fail", context
+    assert resilient["startup"][0]["outcome"] == "pass"
+    assert fragile["startup"][0]["outcome"] == "partial"  # it ran from Dockerfile.chaos

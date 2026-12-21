@@ -100,7 +100,7 @@ def _data_check(ctx: Context, experiment: Experiment, before: list, recovered: b
 
     if not before:
         return check(Outcome.NOT_TESTED, "no write probes in the plan", [])
-    if not all(result.ok for _, _, result in before):
+    if not all(result.accepted for _, _, result in before):
         lines = [result.describe() for _, _, result in before]
         return check(Outcome.NOT_TESTED, "a write probe failed before the fill", lines)
     if not recovered:

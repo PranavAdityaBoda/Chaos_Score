@@ -47,6 +47,16 @@ def stub(tmp_path: Path):
         process.wait()
 
 
+def test_the_stub_lists_models_for_both_apis(stub):
+    base, _, _ = stub
+    listed = httpx.get(f"{base}/v1/models", timeout=5).json()
+    assert listed["object"] == "list" and "gpt-4o-mini" in [m["id"] for m in listed["data"]]
+    assert httpx.get(f"{base}/v1/models/gpt-4o", timeout=5).json()["id"] == "gpt-4o"
+
+    client = anthropic.Anthropic(base_url=base, api_key=sandbox.LLM_KEY_CANARY, max_retries=0)
+    assert "claude-sonnet-4-5" in [m.id for m in client.models.list()]
+
+
 CHAT = {
     "model": "m",
     "max_tokens": 50,

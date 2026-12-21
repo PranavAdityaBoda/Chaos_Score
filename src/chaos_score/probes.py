@@ -30,6 +30,11 @@ class ProbeResult:
     def ok(self) -> bool:
         return self.status is not None and 200 <= self.status < 300
 
+    @property
+    def accepted(self) -> bool:
+        """A write the app took: 2xx, or the redirect a form handler answers with (3xx)."""
+        return self.status is not None and 200 <= self.status < 400
+
     def describe(self) -> str:
         if self.status is None:
             return (
@@ -48,20 +53,33 @@ def fill_marker(body: dict[str, Any], marker: str) -> dict[str, Any]:
 
 
 class Prober:
-    def __init__(self, base_url: str, timeout: float = PROBE_TIMEOUT):
+    def __init__(
+        self, base_url: str, timeout: float = PROBE_TIMEOUT, headers: dict[str, str] | None = None
+    ):
         self.base_url = base_url
         self.timeout = timeout
+        self.headers = headers or {}  # the plan's, such as an API key
         limits = httpx.Limits(max_connections=200, max_keepalive_connections=0)
         self.client = httpx.Client(base_url=base_url, timeout=timeout, limits=limits)
         self.reads: dict[str, Any] = {}  # `METHOD /path` -> the plan's ReadProbe
 
     def request(
-        self, method: str, path: str, body: Any = None, form: dict | None = None, **options: Any
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        form: dict | None = None,
+        anonymous: bool = False,
+        **options: Any,
     ) -> ProbeResult:
-        """One request. `body` is sent as JSON, `form` form-encoded; `options` go to httpx."""
+        """One request. `body` is sent as JSON, `form` form-encoded; `options` go to httpx.
+        `anonymous` leaves out the plan's headers."""
+        headers = {**({} if anonymous else self.headers), **options.pop("headers", {})}
         start = time.monotonic()
         try:
-            response = self.client.request(method, path, json=body, data=form, **options)
+            response = self.client.request(
+                method, path, json=body, data=form, headers=headers, **options
+            )
         except httpx.HTTPError as exc:
             seconds = time.monotonic() - start
             return ProbeResult(path, None, seconds, error=type(exc).__name__, method=method)
@@ -163,7 +181,7 @@ class Prober:
         failed: list[ProbeResult] = []
         limits = httpx.Limits(max_connections=users)
         async with httpx.AsyncClient(
-            base_url=self.base_url, timeout=self.timeout, limits=limits
+            base_url=self.base_url, timeout=self.timeout, limits=limits, headers=self.headers
         ) as client:
 
             async def user(offset: int) -> None:

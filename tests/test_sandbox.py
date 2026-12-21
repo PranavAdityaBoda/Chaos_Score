@@ -127,6 +127,19 @@ def test_a_dependency_with_no_env_var_gets_alias_wiring():
     assert override["networks"]["chaos_hide_redis"]["internal"] is True
 
 
+def test_an_env_var_holding_only_the_host_gets_alias_wiring():
+    plan = parse_plan(PLAN)
+    env = plan.dependencies[0].env
+    config = _without_env(BASE_CONFIG)
+    config["services"]["web"]["environment"] = {env: "redis"}  # the port is in another variable
+
+    [wiring] = sandbox.plan_wiring(plan, config)
+    override = sandbox.build_override(config, plan, [wiring], WORKSPACE)
+
+    assert wiring.wired and wiring.alias == "redis" and wiring.listen_port == 6379
+    assert "environment" not in override["services"]["web"]
+
+
 def test_plan_dependencies_may_leave_env_out_for_alias_wiring():
     plan = parse_plan({**PLAN, "dependencies": [{**PLAN["dependencies"][0], "env": None}]})
 

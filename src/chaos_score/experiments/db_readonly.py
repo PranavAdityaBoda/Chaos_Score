@@ -69,7 +69,7 @@ def run(ctx: Context, experiment: Experiment) -> list[Check]:
     restarted = ctx.stack.started_at(ctx.plan.app) != started_before
 
     write_results = [result for _, _, result in writes]
-    reached = not all(r.ok for r in write_results)
+    reached = not all(r.accepted for r in write_results)
     if not reached:
         refused = Check(
             experiment.label, "refuses writes cleanly", "data", Outcome.NOT_TESTED,

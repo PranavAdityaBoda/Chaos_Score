@@ -1,5 +1,5 @@
 """Command line entry point: `chaos-score plan | run | resume | exec | verify | eval |
-export-trace | clean`."""
+export-trace | review | clean`."""
 
 import argparse
 import json
@@ -17,6 +17,7 @@ from chaos_score import (
     llm,
     otlp,
     report,
+    review,
     sandbox,
     verify,
     workspace,
@@ -97,6 +98,8 @@ def _parser() -> argparse.ArgumentParser:
         help=f"OTLP HTTP endpoint (default {otlp.DEFAULT_ENDPOINT})",
     )
 
+    static = commands.add_parser("review", help="static review of a repo that can't run (no LLM)")
+    static.add_argument("path", type=Path, help="the repo to review (read only)")
     commands.add_parser("clean", help="remove leftover chaos-score containers, networks, volumes")
     return parser
 
@@ -198,6 +201,16 @@ def _export(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _review(args: argparse.Namespace) -> int:
+    if not args.path.is_dir():
+        raise PlanError(f"{args.path} is not a directory")
+    findings = review.static_review(args.path.resolve())
+    count = len(findings)
+    print(f"Static review (not run, not scored): {count} finding{'s' * (count != 1)}")
+    print("\n".join(f"  {line}" for line in findings))
+    return EXIT_OK
+
+
 def _clean(_: argparse.Namespace) -> int:
     removed = sandbox.clean()
     print("\n".join(removed) if removed else "Nothing to clean.")
@@ -215,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         "verify": _verify,
         "eval": _eval,
         "export-trace": _export,
+        "review": _review,
         "clean": _clean,
     }
     try:

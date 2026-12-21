@@ -30,7 +30,7 @@ class Context:
 Run = Callable[[Context, Experiment], list[Check]]
 
 # Experiments whose result doesn't depend on timing: one run, no flaky detection.
-RUN_ONCE = {"bad-input", "security", "llm-security"}
+RUN_ONCE = {"bad-input", "security", "llm-security", "frontend"}
 
 
 def not_tested(experiment: Experiment, names: dict[str, str], reason: str) -> list[Check]:
@@ -57,6 +57,7 @@ def registry() -> dict[str, tuple[Run, dict[str, str]]]:
         dep_throttle,
         deps_down,
         disk_full,
+        frontend,
         graceful_shutdown,
         llm_faults,
         llm_security,
@@ -87,6 +88,7 @@ def registry() -> dict[str, tuple[Run, dict[str, str]]]:
         "security": security,
         "llm-faults": llm_faults,
         "llm-security": llm_security,
+        "frontend": frontend,
     }
     return {name: (module.run, module.CHECKS) for name, module in modules.items()}
 

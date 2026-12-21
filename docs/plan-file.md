@@ -35,6 +35,7 @@ Other fields:
 - `record: https://api.example.com/v1` on a `kind: http` dependency records the real API's JSON answers for replay (see [Docker setup](architecture.md#docker-setup)). It is the URL the env var normally holds.
 - A write probe is `{path: /notes, json: {text: "{marker}"}, check: /notes}`, with `method: PUT` or `PATCH` when the route isn't a POST. The harness replaces `{marker}` with a unique string, sends the body, and after a crash checks that the `check` route's response still contains the marker. With no write probes, Data integrity is not tested. A probe can send `form: {text: "{marker}"}` instead of `json`, form-encoded, for a route that handles an HTML form.
 - A read probe can also be a request with a body, `{path: /, form: {vote: a}}` (`json` and `method` work as for writes). Use one when the only route that touches a dependency is a POST, such as a form handler: the dependency experiments, recovery checks and load test then send that request wherever they would GET a read path, and bad input and the injection checks send it bad fields. Results list it as `POST /`.
+- `probes: {headers: {X-API-Key: dev-key}}` sends those headers on every request to the app (probes, load, bad input, Schemathesis), except the anonymous requests that check `protected` routes. Use it for an app that wants a key on every route; the key should be a dev one, since the plan file stores it.
 - Parameters and defaults:
   - `dep-down`: `dependency`, `seconds` (30)
   - `dep-latency`: `dependency`, `ms` (3000), `seconds` (30)
@@ -52,9 +53,12 @@ Other fields:
   - `db-readonly`: `dependency` (postgres or redis), `seconds` (15); needs write probes
   - `api-faults`: `dependency` (an http one), `modes` (all of `error`, `rate-limit`, `malformed`, `wrong-shape`, `huge`), `seconds` per mode (15)
   - `graceful-shutdown`: `users` (20), `grace` (10)
-  - `security`: `openapi` (optional path), `protected` (GET routes that need a login), `rate_limited` (`POST /login` or `/search`), `zap` (false; needs `openapi`, adds about 10 minutes)
+  - `security`: `openapi` (optional path), `protected` (GET routes that need a login), `rate_limited` (`POST /login`, `/search`, or `{path: /login, form: {user: a, password: b}}` to send a valid body), `zap` (false; needs `openapi`, adds about 10 minutes)
   - `llm-faults`: `dependency` (an llm one), `request` (`{path, method (POST), json}`, the route that calls the model), `modes` (all of `rate-limit`, `overloaded`, `stream-cut`, `slow`, `bad-tool-call`, `context-length`, `empty`, `max-tokens`), `seconds` per mode (10)
   - `llm-security`: `dependency` (an llm one), `request` (put `{marker}` in the field that carries the user's text)
+  - `frontend`: `pages` (`[/]`), `api` (the part of a URL that marks the site's API calls, such as `/api/` or `https://api.example.com`; without it only speed and security are checked), `modes` (all of `error`, `hang`, `malformed`, `offline`)
+- A website plan: the app service serves the built site (the repo's Dockerfile, or `Dockerfile.chaos` with nginx), `port` is its container port, `health` is `/`, and the experiments are `frontend`, plus `crash-restart` and `load-spike` if the site has a server worth testing.
+- `compose: Dockerfile.chaos` points at a Dockerfile the agent wrote into the workspace for a repo with no Docker setup.
 
 ## Output files
 

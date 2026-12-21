@@ -134,3 +134,32 @@ def test_a_read_probe_with_a_form_is_sent_as_a_form_post_in_get_and_load():
     assert result.status == 200 and result.method == "POST"
     assert total > 2 and not failed
     assert set(seen) == {("application/x-www-form-urlencoded", "vote=a")}
+
+
+def test_plan_headers_go_on_every_request_except_anonymous_ones():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    keys = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            keys.append(self.headers.get("X-API-Key"))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        prober = Prober(f"http://127.0.0.1:{server.server_port}", headers={"X-API-Key": "k"})
+        prober.get("/a")
+        prober.request("GET", "/admin", anonymous=True)
+        prober.load(["/a"], users=1, seconds=0.1)
+    finally:
+        server.shutdown()
+
+    assert keys[:2] == ["k", None]
+    assert set(keys[2:]) == {"k"}

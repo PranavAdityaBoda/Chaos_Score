@@ -153,6 +153,14 @@ def test_dep_restart_kills_and_starts_the_dependency_and_finds_the_writes(ctx):
     assert (reconnect.outcome, data.outcome) == (Outcome.PASS, Outcome.PASS)
 
 
+def test_a_redirect_after_a_form_post_counts_as_an_acknowledged_write(ctx):
+    ctx.prober.status_for = lambda method, path, options: 302 if method == "POST" else 200
+
+    _, data = dep_restart.run(ctx, EXPERIMENT["dep-restart"])
+
+    assert data.outcome is Outcome.PASS
+
+
 def test_dep_restart_fails_the_data_check_when_acknowledged_writes_are_lost(ctx):
     original = ctx.stack.start
 
@@ -214,14 +222,20 @@ def test_api_faults_writes_each_mode_for_the_stub_and_clears_it(ctx):
     seen = []
     mode_file = ctx.workspace / "chaos-stub-modes" / "weather" / "mode"
     mode_file.parent.mkdir(parents=True)
-    ctx.prober.observe = lambda paths, seconds, at_end=None: (
-        seen.append(mode_file.read_text()) or [ProbeResult("/notes", 502, 0.05)]
-    )
+    cleared = []
+
+    def observe(paths, seconds, at_end):
+        seen.append(mode_file.read_text())
+        at_end()
+        cleared.append(mode_file.read_text())
+        return [ProbeResult("/notes", 502, 0.05)]
+
+    ctx.prober.observe = observe
 
     checks = api_faults.run(ctx, EXPERIMENT["api-faults"])
 
     assert seen == ["error", "huge"]
-    assert mode_file.read_text() == ""
+    assert cleared == ["", ""]  # by observe's at_end, when the window closes
     assert [(c.name, c.outcome) for c in checks] == [
         ("handles upstream error", Outcome.PASS),
         ("handles upstream huge", Outcome.PASS),
@@ -350,7 +364,7 @@ def test_injection_passes_when_payloads_get_plain_4xx(ctx):
 
 
 def test_protected_routes_that_answer_anonymously_fail(ctx):
-    ctx.prober.get = lambda path: ProbeResult(path, 200, 0.01)
+    ctx.prober.request = lambda method, path, anonymous=False: ProbeResult(path, 200, 0.01)
 
     check = security.protected_check(ctx, "security", ["/admin"])
 
@@ -358,7 +372,7 @@ def test_protected_routes_that_answer_anonymously_fail(ctx):
 
 
 def test_protected_routes_that_refuse_pass(ctx):
-    ctx.prober.get = lambda path: ProbeResult(path, 401, 0.01)
+    ctx.prober.request = lambda method, path, anonymous=False: ProbeResult(path, 401, 0.01)
 
     assert security.protected_check(ctx, "security", ["/admin"]).outcome is Outcome.PASS
 
@@ -421,6 +435,24 @@ def test_rate_limits_pass_only_with_a_429(ctx):
     assert security.rate_check(ctx, "security", ["POST /login"]).outcome is Outcome.PASS
     ctx.prober.request = lambda method, path, body=None, **o: ProbeResult(path, 200, 0.01)
     assert security.rate_check(ctx, "security", ["/search"]).outcome is Outcome.FAIL
+
+
+def test_rate_limit_bursts_send_a_valid_body_and_skip_routes_that_refuse_it(ctx):
+    from chaos_score.plan import ReadProbe
+
+    sent = []
+
+    def request(method, path, body=None, form=None, **o):
+        sent.append(form)
+        return ProbeResult(path, 422, 0.01)
+
+    ctx.prober.request = request
+    login = ReadProbe(path="/login", form={"user": "a"})
+
+    check = security.rate_check(ctx, "security", [login])
+
+    assert sent[0] == {"user": "a"}
+    assert check.outcome is Outcome.NOT_TESTED and "refused as invalid" in check.evidence[0]
 
 
 def test_zap_alerts_keep_medium_and_high():

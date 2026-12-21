@@ -127,16 +127,22 @@ def _json(value: Any) -> dict[str, Any]:
     return {"content": json.dumps(value), "headers": JSON}
 
 
-def schemathesis_command(openapi: str, skip: set[tuple[str, str]] = frozenset()) -> list[str]:
-    """Routes that fail on a valid request are left out, every method on that path."""
+def schemathesis_command(
+    openapi: str, skip: set[tuple[str, str]] = frozenset(), headers: dict[str, str] | None = None
+) -> list[str]:
+    """Routes that fail on a valid request are left out, every method on that path. DELETE is
+    left out too: deleting the probes' own data would fail the experiments after this one."""
     base = f"http://{TOXIPROXY}:{APP_PROXY_PORT}"
     excluded = [arg for path in sorted({p for _, p in skip}) for arg in ("--exclude-path", path)]
+    sent = [arg for name, value in (headers or {}).items() for arg in ("-H", f"{name}: {value}")]
     return [
         *("--profile", TOOLS_PROFILE, "run", "--rm", SCHEMATHESIS, "run", base + openapi),
         *("--url", base, "--checks", "not_a_server_error", "--mode", "all"),
         *("--max-examples", "20", "--seed", "1", "--generation-database", "none"),
         *("--request-timeout", "5"),  # a slow route mustn't use up the whole time limit
         *("--report", "junit", "--report-junit-path", f"/reports/{JUNIT}"),
+        *("--exclude-method", "DELETE"),
+        *sent,
         *excluded,
     ]
 
@@ -161,7 +167,8 @@ def schemathesis_check(
     threshold = describe_rate(BAD_INPUT_ERRORS) + " of operations"
     try:
         done = ctx.stack.compose(
-            *schemathesis_command(experiment.params.openapi, skip), check=False
+            *schemathesis_command(experiment.params.openapi, skip, ctx.plan.probes.headers),
+            check=False,
         )
         output = (done.stdout + done.stderr).strip().splitlines()[-5:]
     except ComposeError as exc:  # a timeout: the generated-input check still stands

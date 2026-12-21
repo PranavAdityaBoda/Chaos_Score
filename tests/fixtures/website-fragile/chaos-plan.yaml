@@ -1,0 +1,8 @@
+# Dockerfile.chaos stands in for one the agent wrote: the repo has no Docker setup of its own.
+repo: website-fragile
+compose: Dockerfile.chaos
+app: web
+port: 80
+health: /
+experiments:
+  - frontend: {pages: [/], api: /api/}

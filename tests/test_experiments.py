@@ -391,6 +391,9 @@ def test_schemathesis_junit_report_gives_operations_and_failures():
     assert command[:6] == ["--profile", "chaos-tools", "run", "--rm", "chaos-schemathesis", "run"]
     assert "http://toxiproxy:18000/openapi.json" in command
     assert command[command.index("--seed") + 1] == "1"
+    assert command[command.index("--exclude-method") + 1] == "DELETE"
+    with_key = schemathesis_command("/openapi.json", headers={"X-API-Key": "k"})
+    assert with_key[with_key.index("-H") + 1] == "X-API-Key: k"
 
 
 def test_a_schemathesis_timeout_leaves_only_its_own_check_not_tested(tmp_path):
@@ -403,7 +406,8 @@ def test_a_schemathesis_timeout_leaves_only_its_own_check_not_tested(tmp_path):
         def compose(self, *args, **kwargs):
             raise ComposeError("docker compose run timed out after 300 s")
 
-    ctx = SimpleNamespace(stack=TimingOut(), trace=lambda *a, **k: None)
+    plan = SimpleNamespace(probes=SimpleNamespace(headers={}))
+    ctx = SimpleNamespace(stack=TimingOut(), trace=lambda *a, **k: None, plan=plan)
     experiment = SimpleNamespace(label="bad-input", params=SimpleNamespace(openapi="/openapi.json"))
 
     check = bad_input.schemathesis_check(ctx, experiment)

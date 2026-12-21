@@ -16,6 +16,8 @@ The `/chaos-test` skill was run headless (`claude -p "/chaos-test"`) on a fresh 
 | `umami-software/umami` | Next.js, Postgres | 95 (100%) | 74 |
 | `khoj-ai/khoj` | Django, Postgres, LLM | 71 (100%) | 75 |
 | `mem0ai/mem0` | FastAPI, Postgres, LLM | 50 to 94 (35 to 75%) | 65 to 100 |
+| `gothinkster/react-redux-realworld-example-app` | React single-page app, no Docker setup | 50 (10%), Frontend 70 (100%) | |
+| `pallets/flask` `examples/tutorial` (flaskr) | Flask, SQLite, no Docker setup | 82 (75%) | 90 |
 
 ## example-voting-app
 
@@ -71,8 +73,8 @@ The first two runs scored 100/100 and meant nothing: the only Redis route is a f
 - Dependency failures 8.33/25: with Postgres down, 25 of 30 requests got no response within 20 s.
 - Input handling 2.5/15: 29 of 75 Schemathesis operations got a server error.
 - Secrets 0/25: `src/interface/web/.env.development` and `.env.production` are baked into the image.
-- The LLM experiments went untested: the stub answers `GET /models` with an empty list, so khoj never configured a chat model.
-- Schemathesis called `DELETE /api/self` in the sandbox.
+- The LLM experiments went untested: the stub answered `GET /models` with an empty list, so khoj never configured a chat model. The stub now lists models.
+- Schemathesis called `DELETE /api/self` in the sandbox. `DELETE` operations are now left out.
 
 ## mem0
 
@@ -85,8 +87,33 @@ Four partial runs, so the numbers are rough:
 | LLM | 94 (35%) | 100 (55%) |
 
 - The server needed a `.env` (copied from `.env.example`, with dummy secrets and auth disabled) in the clone. It is gitignored.
-- The rate-limit check is a false failure here: the probe sends an empty body, so FastAPI answers 422 before slowapi runs.
+- The rate-limit check was a false failure here: the probe sent an empty body, so FastAPI answered 422 before slowapi ran. Bursts now send a valid body, and a route that refuses every request as invalid is not tested.
 - It also hit the `disk-full` and `dep-restart` tmpfs bug.
+
+## react-redux-realworld-example-app
+
+A Create React App site from 2018 with no Dockerfile. The agent wrote a `Dockerfile.chaos` (Node 10 for `react-scripts` 1.1.1, the build served by nginx with an `index.html` fallback), so startup is 5/10. Its API is a hardcoded public host (`src/agent.js:6`); the browser intercepts those calls, so nothing left the sandbox.
+
+| Frontend | Score | Main finding |
+|---|---|---|
+| Error handling | 20/40 | a 500 from the API throws on `/`, an article page and a profile page: the reducers read `action.payload[0].tags` (`src/reducers/home.js:8`) and `payload.article` without checking for a failed request |
+| Recovery | 20/20 | every page came back on its own once the API did |
+| Speed | 20/20 | text within 0.3 s, also while the API hangs |
+| Security | 10/20 | no keys in the bundle; a public source map; no CSP, framing protection or `nosniff` on any page |
+
+Suggested fix: the three headers in the nginx config of whatever serves the build.
+
+## flaskr (Flask tutorial)
+
+No Dockerfile; the agent's `Dockerfile.chaos` runs `flask run`, so startup is 5/10. SQLite lives inside the app container, so there are no dependency experiments. The write probe logs in with a session cookie signed with the default `SECRET_KEY="dev"` (`flaskr/__init__.py:11`), which also means anyone can forge a session when the app runs without `instance/config.py`.
+
+| Category | Score | Main finding |
+|---|---|---|
+| Recovery | 17/25 | `flask run` ignores SIGTERM and is killed after the grace period |
+| Data integrity | 10/10 | posts survive a crash |
+| Abuse limits | 10/20 | no 429 on `POST /auth/login` or `/auth/register` in 100 requests |
+
+Everything else passed. Suggested fixes: run gunicorn, which exits on SIGTERM, and a per-client limit on the auth routes (`flaskr/auth.py`). Both diffs apply cleanly. The agent's reply cited `auth.py:150` and `:188`, which don't exist in the 116-line file; the routes are at lines 46 and 84.
 
 ## What the runs changed in chaos-score
 
@@ -94,3 +121,6 @@ Four partial runs, so the numbers are rough:
 - Plans with `disk-full` on a service that `dep-restart` restarts are refused.
 - The skill requires a probe route that calls each dependency, and requires the agent to say so above the scores when one went untested.
 - The secret masker leaves route names alone.
+- A 3xx answer to a write counts as acknowledged, since form handlers redirect after saving. flaskr's data integrity went from untested to measured.
+- The browser image is built on `python:3.12-slim-bookworm`: Playwright 1.49 can't install its system fonts on Debian trixie, the current `python:3.12-slim`.
+- Rate-limit bursts send a valid body, probes can carry headers such as an API key, the LLM stub lists models, Schemathesis skips `DELETE`, and an env var holding only a host name gets alias wiring.

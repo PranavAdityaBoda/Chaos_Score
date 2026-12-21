@@ -175,6 +175,15 @@ def test_the_dollar_cap_stops_the_loop_and_is_named_in_the_result(tmp_path):
     assert result["agent"]["provider"] == "script"
 
 
+def test_the_dollar_cap_still_applies_after_an_unpriced_call(tmp_path):
+    unpriced = reply(("list_files", {}), dollars=None)
+    priced = reply(("list_files", {}), dollars=6.0)
+    start(ScriptedLLM([unpriced, priced, priced]), FakeAttempts([]), max_dollars=5.0)
+
+    result = json.loads((run_dir(tmp_path) / engine.RESULT_FILE).read_text())
+    assert result["agent"]["limit_hit"] == "dollar cap ($5.00)"
+
+
 def test_resume_continues_from_the_last_checkpoint(tmp_path):
     first = ScriptedLLM([reply(("read_file", {"path": "app.py"})), KeyboardInterrupt()])
     with pytest.raises(KeyboardInterrupt):

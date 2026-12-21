@@ -23,8 +23,10 @@ def run(ctx: Context, experiment: Experiment) -> list[Check]:
         for mode in params.modes:
             ctx.trace("inject", dependency=dependency.name, fault=mode)
             mode_file.write_text(mode)
-            results = ctx.prober.observe(ctx.plan.read_paths, params.seconds)
-            mode_file.write_text("")
+            # Cleared when the window closes, so a request still hanging then counts as held.
+            results = ctx.prober.observe(
+                ctx.plan.read_paths, params.seconds, at_end=lambda: mode_file.write_text("")
+            )
             ctx.trace("revert", dependency=dependency.name, fault=mode)
             outcome, measurement = graceful(results)
             if ctx.stack.started_at(ctx.plan.app) != started_before:

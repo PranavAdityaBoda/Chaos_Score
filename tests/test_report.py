@@ -69,6 +69,12 @@ def test_markdown_lists_categories_evidence_and_timeline():
     assert "14:12:05  inject     dependency=redis" in text
 
 
+def test_timeline_masks_secrets_in_trace_details():
+    trace = [{"t": "2026-12-13T14:12:05.120", "event": "tool", "args": "api_key=abc123SECRET"}]
+
+    assert "abc123SECRET" not in report.render_markdown(result(), trace)
+
+
 def test_could_not_run_has_reason_logs_and_no_score():
     data = result(checks=[], status=report.COULD_NOT_RUN, reason="build failed", logs="boom\n")
 

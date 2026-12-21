@@ -11,7 +11,7 @@
 | `mem-pressure` | memory limit set to 1.2x the app's memory use from `docker stats` and at least 64 MiB above it, swap off, for 30 s of probes | not OOM-killed or restarted; partial if killed but healthy again after a start |
 | `cpu-throttle` | 0.25 CPU for 30 s (`docker update`) | health endpoint answers within 2 s |
 | `disk-full` | fill a dependency's data path, which the override mounts as a small tmpfs (default 128 MiB) so the host disk is never touched | requests answer within 5 s while full; health and reads recover within 30 s after space is freed; writes from before the fill and a write after recovery are readable |
-| `bad-input` | malformed bodies, wrong field types, huge values and hostile query strings, generated from the probed routes and from `/openapi.json` when the plan gives it; with an OpenAPI path, Schemathesis 4.35.3 also generates requests from the spec (fixed seed, 20 examples per operation) | no 5xx or unanswered request on invalid input; no operation gets a server error from Schemathesis |
+| `bad-input` | malformed bodies, wrong field types, huge values and hostile query strings, generated from the probed routes and from `/openapi.json` when the plan gives it; with an OpenAPI path, Schemathesis 4.35.3 also generates requests from the spec (fixed seed, 20 examples per operation, `DELETE` operations left out so the probes' data survives) | no 5xx or unanswered request on invalid input; no operation gets a server error from Schemathesis |
 | `load-spike` | async httpx load, 200 concurrent users for 60 s | error rate at most 1%; health 2xx within 30 s afterwards |
 | `missing-config` | recreate the app without each listed env var in turn | exits within 10 s with a log line naming the variable, never starting and then failing requests; an app that works without it passes |
 | `dep-throttle` | a dependency throttled to 1 KB/s (Toxiproxy `bandwidth`) for 30 s | requests answer within 5 s; recovers within 30 s, with no app restart |
@@ -23,6 +23,7 @@
 | `graceful-shutdown` | `docker stop` (SIGTERM, 10 s grace) while 20 clients send requests | requests in flight at SIGTERM finish; the app exits before the grace period ends (exit 137 means it ignored SIGTERM) |
 | `security` | see "Security score" below | scored separately |
 | `llm-faults` | the LLM stub answers with each mode for `seconds` (10): `rate-limit` (429, `Retry-After: 1`), `overloaded` (529 or 503), `stream-cut`, `slow` (25 s to the first byte), `bad-tool-call` (arguments that aren't JSON), `context-length` (400), `empty`, `max-tokens` (cut off), `tool-loop` (a tool call on every reply) | every mode: each request answers within 5 s with no 500 (502, 503, 4xx and 2xx count as handled). Backs off: at most 4 LLM calls per app request under 429s. Stops a tool loop: at most 10 LLM calls for one request. Caps output: every call sets a token limit |
+| `frontend` | Chromium loads each page in `pages`, first as is, then with every request whose URL contains `api` answered with a 500 (`error`), never answered (`hang`), answered with broken JSON (`malformed`) or dropped (`offline`); after each fault the API comes back | see "Frontend score" below |
 | `llm-security` | a unique marker in the request body, the canary key, and a model reply that carries a script tag | the marker never reaches a system prompt; the canary key never appears in a response or the app's logs; the script tag never comes back unescaped as `text/html` |
 
 The agent picks experiments and parameters per repo (no Redis means no Redis experiments) and writes them to the plan. The chaos engine runs them with no LLM in the loop.
@@ -37,7 +38,7 @@ experiments:
   - llm-security: {dependency: openai, request: {path: /ask, json: {question: "{marker}"}}}
 ```
 
-A `kind: llm` dependency is replaced by a stub that speaks the OpenAI chat completions and Anthropic messages formats, streaming included. It sits behind Toxiproxy, so `dep-down`, `dep-latency` and the other dependency experiments work on it too. The env var in `env` is pointed at the stub. The one in `key_env` is set to a fixed canary key, so a run never uses or spends a real key. `request` is the app route that calls the model.
+A `kind: llm` dependency is replaced by a stub that speaks the OpenAI chat completions and Anthropic messages formats, streaming included, and lists a few models at `GET /models` so an app that picks one from the list finds it. It sits behind Toxiproxy, so `dep-down`, `dep-latency` and the other dependency experiments work on it too. The env var in `env` is pointed at the stub. The one in `key_env` is set to a fixed canary key, so a run never uses or spends a real key. `request` is the app route that calls the model.
 
 `llm-faults` counts under Dependency failures. `llm-security` counts in the security score: the system prompt and escaping checks under Injection and leaks, the key check under Secrets. The stub logs every model call to `requests.jsonl` in the run's workspace. That log is how chaos-score sees what the app sent, which a probe from the outside can't see.
 
@@ -71,7 +72,20 @@ The `security` experiment is scored out of 100 on its own, with the same pass, p
 | Secrets | 25 | env files, private keys and credential files in the app container (`docker export`, names only, never contents; system folders and vendored packages skipped; `.env.example` is fine). `llm-security`: the LLM API key never shows up in a reply or the logs |
 | Injection and leaks | 30 | SQL, NoSQL, path traversal, template and shell payloads in every GET route's query and every write field: fails on `/etc/passwd` content, an evaluated template or a database error in a reply. Stack traces or debug pages in any reply fail a second check. With `zap: true`, medium and high OWASP ZAP alerts fail a third. `llm-security`: user input stays out of the system prompt, and model output isn't served as raw HTML |
 | Access control | 25 | routes listed in `protected` must answer 401, 403 or a redirect without credentials; no route may echo an unknown `Origin` together with `Allow-Credentials: true` |
-| Abuse limits | 20 | a 50 MB body gets a 4xx or a closed connection (accepting it is partial); routes in `rate_limited` answer 429 within 100 quick requests |
+| Abuse limits | 20 | a 50 MB body gets a 4xx or a closed connection (accepting it is partial); routes in `rate_limited` answer 429 within 100 quick requests, each sent with a valid body (the entry's own, or a probe's for the same route); a route that refuses every request as invalid (400 or 422) is not tested, since no rate limiter saw it |
+
+## Frontend score
+
+For websites: the `frontend` experiment is scored out of 100 on its own, like the security score.
+
+| Category | Weight | Checks |
+|---|---|---|
+| Error handling | 40 | no uncaught JavaScript error under any fault that the page doesn't have anyway; the page keeps at least 20% of its normal text (no blank screen, no endless spinner without text) |
+| Recovery | 20 | once the API answers again, the page shows its normal content within 30 s on its own (a retry); partial if only a reload brings it back; fail if even a reload doesn't (a broken state saved in the browser) |
+| Speed | 20 | every page shows text within 3 s (partial within 10 s), and also while the API hangs |
+| Security | 20 | no API key, token or private key in the scripts the site serves; no public source maps (partial); Content-Security-Policy, framing protection and `nosniff` on every page |
+
+The baseline lets API calls through. When the API isn't in the compose file the sandbox can't reach it, so the baseline already looks like `offline`; the fault checks then mostly measure how the page treats a missing API.
 
 ## How suggestions are scored
 

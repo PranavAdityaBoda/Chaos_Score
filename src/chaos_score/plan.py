@@ -71,6 +71,7 @@ class WriteProbe(_BodyProbe):
 class Probes(_Strict):
     read: list[str | ReadProbe] = Field(default_factory=list)
     write: list[WriteProbe] = Field(default_factory=list)
+    headers: dict[str, str] = Field(default_factory=dict)  # sent on every request but `protected`
 
     @field_validator("read")
     @classmethod
@@ -270,6 +271,23 @@ class LlmSecurityParams(_Strict):
     request: LlmRequest
 
 
+PageFault = Literal["error", "hang", "malformed", "offline"]
+
+
+class FrontendParams(_Strict):
+    """A website driven in a headless browser. `api` is the part of a URL that marks the app's
+    API calls (`/api/` or `https://api.example.com`); its faults are injected in the browser."""
+
+    pages: list[str] = Field(default=["/"], min_length=1)
+    api: str | None = None
+    modes: list[PageFault] = Field(default=list(PageFault.__args__), min_length=1)
+
+    @field_validator("pages")
+    @classmethod
+    def _pages(cls, value: list[str]) -> list[str]:
+        return [_check_path(p) for p in value]
+
+
 class GracefulShutdownParams(_Strict):
     users: int = Field(default=20, ge=1, le=200)
     grace: int = Field(default=10, ge=1, le=120)
@@ -278,7 +296,8 @@ class GracefulShutdownParams(_Strict):
 class SecurityParams(_Strict):
     openapi: str | None = None
     protected: list[str] = Field(default_factory=list)  # GET routes that need a login
-    rate_limited: list[str] = Field(default_factory=list)  # "POST /login" or "/search"
+    # "POST /login", "/search", or {path, method, json|form} to send a valid body
+    rate_limited: list[str | ReadProbe] = Field(default_factory=list)
     zap: bool = False  # run the OWASP ZAP API scan (needs openapi)
 
     @field_validator("openapi")
@@ -293,8 +312,10 @@ class SecurityParams(_Strict):
 
     @field_validator("rate_limited")
     @classmethod
-    def _rate_limited(cls, value: list[str]) -> list[str]:
+    def _rate_limited(cls, value: list[str | ReadProbe]) -> list[str | ReadProbe]:
         for entry in value:
+            if not isinstance(entry, str):
+                continue
             method, _, path = entry.rpartition(" ")
             _check_path(path)
             if method not in ("", "GET", "POST", "PUT", "PATCH", "DELETE"):
@@ -329,6 +350,7 @@ PARAMS: dict[str, type[_Strict]] = {
     "security": SecurityParams,
     "llm-faults": LlmFaultsParams,
     "llm-security": LlmSecurityParams,
+    "frontend": FrontendParams,
 }
 
 
