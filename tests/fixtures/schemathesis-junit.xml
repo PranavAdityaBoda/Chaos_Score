@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites errors="0" failures="1" skipped="0" tests="3" time="1.145950">
+  <testsuite name="schemathesis" hostname="0b2633176390" errors="0" failures="1" skipped="0" tests="3" time="1.145950">
+    <testcase name="POST /notes" time="1.051790">
+      <failure type="failure" message="ST101">1. Test Case ID: sH3ihj
+
+- ST101 Server error
+
+[500] Internal Server Error:
+
+    `&lt;!doctype html&gt;
+    &lt;html lang=en&gt;
+    &lt;title&gt;500 Internal Server Error&lt;/title&gt;
+    &lt;h1&gt;Internal Server Error&lt;/h1&gt;
+    &lt;p&gt;The server encountered an internal error and was unable to complete your request. Either the server is overloaded or there is an error in the application.&lt;/p&gt;`
+
+Reproduce with:
+
+    curl -X POST -H 'Content-Type: application/json' -d '[null, null]' http://toxiproxy:18000/notes</failure>
+    </testcase>
+    <testcase name="GET /health" time="0.061623" />
+    <testcase name="GET /notes" time="0.032537" />
+  </testsuite>
+</testsuites>

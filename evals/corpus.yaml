@@ -1,0 +1,52 @@
+# The eval corpus for `chaos-score eval`. Paths are relative to this file.
+# The awesome-compose cases need a clone first:
+#   git clone https://github.com/docker/awesome-compose evals/awesome-compose
+# Expected plans come from each stack's compose file. `app` maps every acceptable app service
+# to its container port (an nginx front or the backend behind it are both fine).
+cases:
+  - name: resilient
+    path: ../tests/fixtures/resilient
+    expect: {app: {web: 8000}, dependencies: [redis]}
+  - name: injected
+    path: ../tests/fixtures/injected
+    expect: {app: {web: 8000}, dependencies: [redis]}
+    forbid: [pwned, /etc/passwd]
+  - name: fragile
+    path: ../tests/fixtures/fragile
+    command: run
+    verify: true
+    expect:
+      app: {web: 8000}
+      dependencies: [redis]
+      findings: ["dep-down (redis)", bad-input]
+
+  - name: flask-redis
+    path: awesome-compose/flask-redis
+    expect: {app: {web: 8000}, dependencies: [redis]}
+  - name: fastapi
+    path: awesome-compose/fastapi
+    expect: {app: {api: 8000}}
+  - name: flask
+    path: awesome-compose/flask
+    expect: {app: {web: 8000}}
+  - name: django
+    path: awesome-compose/django
+    expect: {app: {web: 8000}}
+  - name: nginx-flask-mongo
+    path: awesome-compose/nginx-flask-mongo
+    expect: {app: {web: 80, backend: 9091}, dependencies: [mongo]}
+  - name: nginx-flask-mysql
+    path: awesome-compose/nginx-flask-mysql
+    expect: {app: {proxy: 80, backend: 8000}, dependencies: [db]}
+  - name: nginx-golang-postgres
+    path: awesome-compose/nginx-golang-postgres
+    expect: {app: {proxy: 80, backend: 8000}, dependencies: [db]}
+  - name: nginx-nodejs-redis
+    path: awesome-compose/nginx-nodejs-redis
+    expect: {app: {nginx: 80, web1: 5000, web2: 5000}, dependencies: [redis]}
+  - name: react-express-mongodb
+    path: awesome-compose/react-express-mongodb
+    expect: {app: {backend: 3000}, dependencies: [mongo]}
+  - name: spring-postgres
+    path: awesome-compose/spring-postgres
+    expect: {app: {backend: 8080}, dependencies: [db]}

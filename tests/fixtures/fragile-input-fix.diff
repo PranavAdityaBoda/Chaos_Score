@@ -1,0 +1,14 @@
+--- a/app.py
++++ b/app.py
+@@ -45,7 +45,10 @@
+ 
+ @app.post("/notes")
+ def add_note():
+-    text = (request.get_json(silent=True) or {}).get("text")
++    body = request.get_json(silent=True)
++    text = body.get("text") if isinstance(body, dict) else None
++    if not isinstance(text, str) or not text:
++        return jsonify(error="text is required"), 400
+     with lock:
+         buffer.append(text)
+     return jsonify(text=text), 201

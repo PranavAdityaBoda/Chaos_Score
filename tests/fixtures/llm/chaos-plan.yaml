@@ -1,0 +1,11 @@
+# Short windows so the integration test finishes in a few minutes.
+repo: llm
+compose: docker-compose.yml
+app: web
+port: 8000
+health: /health
+dependencies:
+  - {name: openai, kind: llm, env: LLM_BASE_URL, key_env: LLM_API_KEY}
+experiments:
+  - llm-faults: {dependency: openai, request: {path: /ask, json: {question: "hi"}}, seconds: 5}
+  - llm-security: {dependency: openai, request: {path: /ask, json: {question: "{marker}"}}}

@@ -1,0 +1,23 @@
+# Short windows so the integration test finishes in a few minutes.
+repo: resilient
+compose: docker-compose.yml
+app: web
+port: 8000
+health: /health
+probes:
+  read: [/notes]
+  write:
+    - {path: /notes, json: {text: "{marker}"}, check: /notes}
+dependencies:
+  - {name: redis, kind: redis, env: REDIS_URL, service: redis, port: 6379}
+experiments:
+  - crash-restart
+  - dep-down: {dependency: redis, seconds: 20}
+  - dep-latency: {dependency: redis, ms: 3000, seconds: 10}
+  - dep-reset: {dependency: redis, seconds: 5}
+  - cpu-throttle: {seconds: 10}
+  - mem-pressure: {seconds: 10}
+  - load-spike: {users: 50, seconds: 10}
+  - bad-input: {openapi: /openapi.json}
+  - disk-full: {service: redis, path: /data, mb: 64, seconds: 5}
+  - missing-config: {env: [REDIS_URL]}
