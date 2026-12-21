@@ -5,3 +5,5 @@ __pycache__/
 .ruff_cache/
 dist/
 evals/awesome-compose/
+TODO.md
+plan.md

@@ -1,9 +1,8 @@
 """The sandbox: the generated compose override, Toxiproxy wiring and a thin docker compose wrapper.
 
-Override design (plan.md, "Architecture decisions"): every base network becomes internal, so the
-app and its dependencies have no internet access. Toxiproxy is the only service that also sits on
-an ordinary bridge network and publishes ports, on 127.0.0.1 only: its API, and an `app` proxy
-the probes use to reach the app.
+Override design: every base network becomes internal, so the app and its dependencies have no
+internet access. Toxiproxy is the only service that also sits on an ordinary bridge network and
+publishes ports, on 127.0.0.1 only: its API, and an `app` proxy the probes use to reach the app.
 """
 
 import json
