@@ -11,7 +11,7 @@ PLAN_FILE = "chaos-plan.yaml"
 WORKSPACE = "workspace"
 
 SKELETON = """\
-# chaos-score plan. Fill in the empty fields; the README "Plan file" section has the format.
+# chaos-score plan. Fill in the empty fields; chaos-score's docs/plan-file.md has the format.
 repo: {repo}
 compose: docker-compose.yml   # or a Dockerfile
 app:                          # the compose service to test
@@ -19,7 +19,7 @@ port:                         # the app's container port
 health: /health               # or any cheap GET route
 probes:
   read: []                    # GET routes that should keep working
-  write: []                   # writes that must survive a crash, see the README
+  write: []                   # writes that must survive a crash, see docs/plan-file.md
 dependencies: []              # each: {{name, kind, env}}; non-http kinds also {{service, port}}
 experiments: []               # e.g. [crash-restart, {{dep-down: {{dependency: redis}}}}]
 """

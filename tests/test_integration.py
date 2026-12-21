@@ -152,7 +152,7 @@ def test_run_with_a_scripted_model_fixes_its_plan_and_scores_the_repo(monkeypatc
 
 
 def test_verify_measures_the_predicted_gain_of_a_real_fix(tmp_path):
-    """README milestone 4 check: the fix's measured gain matches its prediction."""
+    """The verify check: the fix's measured gain matches its prediction."""
     from chaos_score import verify
 
     raw = yaml.safe_load((FIXTURES / "fragile" / "chaos-plan.yaml").read_text())

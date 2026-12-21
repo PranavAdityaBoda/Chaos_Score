@@ -1,6 +1,6 @@
 """The plan file: what to start, what to probe and which experiments to run.
 
-Written by `plan --skeleton` (or the skill), read by `exec`. See the README "Plan file" section.
+Written by `plan --skeleton` (or the skill), read by `exec`. See docs/plan-file.md.
 """
 
 from pathlib import Path
